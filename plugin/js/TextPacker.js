@@ -48,7 +48,7 @@ class TextPacker {
                     throw new Error("External EPUB reading item: " + href);
                 }
                 let path = decodeURIComponent(url.pathname.slice(1));
-                let doc = TextPacker.parseXml(await read(path), path);
+                let doc = TextPacker.parseChapter(await read(path), path, mediaType);
                 let body = doc.getElementsByTagNameNS("*", "body")[0];
                 if (!body) {
                     throw new Error("Missing chapter body: " + path);
@@ -69,6 +69,31 @@ class TextPacker {
         let doc = new DOMParser().parseFromString(source, "application/xml");
         if (!doc.documentElement || doc.getElementsByTagNameNS("*", "parsererror").length) {
             throw new Error("Invalid EPUB XML: " + path);
+        }
+        return doc;
+    }
+
+    // Keep the EPUB container/OPF strict. Only reading items may use the
+    // browser's forgiving HTML parser when XHTML contains malformed markup.
+    static parseChapter(source, path, mediaType) {
+        if (mediaType === "application/xhtml+xml") {
+            try {
+                return TextPacker.parseXml(source, path);
+            } catch (error) {
+                // Do not treat a truncated file as a successfully repaired chapter.
+                if (!/<body(?:\s[^>]*|)>/i.test(source) || !/<\/body\s*>/i.test(source)) {
+                    throw error;
+                }
+                console.warn("Invalid chapter XHTML; attempting HTML recovery: " + path);
+            }
+        }
+        // XML allows self-closing raw-text elements; HTML does not. Expand
+        // these before recovery so an empty script/style cannot swallow the body.
+        let html = source.replace(/<(script|style|textarea|title)\b([^<>]*?)\/\s*>/gi,
+            "<$1$2></$1>");
+        let doc = new DOMParser().parseFromString(html, "text/html");
+        if (!doc.body || doc.getElementsByTagNameNS("*", "parsererror").length) {
+            throw new Error("Cannot recover EPUB chapter: " + path);
         }
         return doc;
     }
