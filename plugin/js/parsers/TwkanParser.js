@@ -10,6 +10,10 @@ class TwkanParser extends Parser {
         this.resumableChapterCollection = true;
     }
 
+    getRateLimit() {
+        return Math.max(super.getRateLimit(), HttpClient.twkanAdaptiveDelay);
+    }
+
     // A per-URL local checkpoint holds only the chapter title and content DOM.
     // Reopening the same book and selecting the same range resumes automatically.
     static checkpointKey(url) {
