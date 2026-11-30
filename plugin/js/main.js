@@ -164,6 +164,19 @@ var main = (function() {
             await parser.fetchContent();
             let isLibraryAction = "yes" == libclick.dataset.libclick;
             let paused = util.getSleepController().signal.aborted;
+            let completedChapterUrls = [];
+            if (parser.resumableChapterCollection) {
+                if (paused) {
+                    ErrorLog.showErrorMessage(new Error("TWKAN collection paused. Reopen the same book and select the same range to resume. No incomplete EPUB was created."));
+                    return;
+                }
+                let selected = [...parser.state.webPages.values()].filter(page => page.isIncludeable);
+                let missing = selected.filter(page => page.error != null || page.rawDom == null);
+                if (missing.length) {
+                    throw new Error("TWKAN collection stopped: " + missing.length + " chapter(s) missing. First: " + missing[0].sourceUrl);
+                }
+                completedChapterUrls = selected.map(page => page.sourceUrl);
+            }
             if (!isLibraryAction && !paused) {
                 let failed = [...parser.state.webPages.values()].filter(page => page.isIncludeable && page.error != null);
                 if (failed.length) {
@@ -182,6 +195,9 @@ var main = (function() {
                 collecting = false;
                 await library.LibAddToLibrary(epub, fileName, storyUrl,
                     userPreferences.overwriteExistingEpub.value, userPreferences.noDownloadPopup.value, isLibraryAction);
+            }
+            if (parser.resumableChapterCollection) {
+                await parser.clearChapterCheckpoints(completedChapterUrls);
             }
             parser.updateReadingList();
             if (util.getSleepController().signal.aborted) {
