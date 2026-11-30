@@ -6,7 +6,88 @@ class TwkanParser extends Parser {
     constructor() {
         super();
         // Add delay between requests to avoid rate limiting
-        this.minimumThrottle = 1000;
+        this.minimumThrottle = 2000;
+        this.resumableChapterCollection = true;
+    }
+
+    // A per-URL local checkpoint holds only the chapter title and content DOM.
+    // Reopening the same book and selecting the same range resumes automatically.
+    static checkpointKey(url) {
+        return "twkan-chapter-v1:" + new URL(url).href;
+    }
+
+    static checkpointStorage() {
+        return util.isFirefox() ? browser.storage.local : chrome.storage.local;
+    }
+
+    hasUsableChapter(dom, content = this.findContent(dom)) {
+        if (!content) {
+            return false;
+        }
+        let copy = content.cloneNode(true);
+        this.removeUnwantedElementsFromContentElement(copy);
+        copy.querySelectorAll("h1,h2,h3,h4,h5,h6").forEach(node => node.remove());
+        let body = copy.textContent.trim().replace(/\s+/g, "");
+        let title = this.findChapterTitle(dom)?.textContent?.trim().replace(/\s+/g, "") || "";
+        return body.length > 0 && body !== title;
+    }
+
+    async fetchChapter(url) {
+        let key = TwkanParser.checkpointKey(url);
+        let storage = TwkanParser.checkpointStorage();
+        try {
+            let entry = (await storage.get(key))[key];
+            if (entry && Date.now() - entry.savedAt < 7 * 24 * 60 * 60 * 1000) {
+                let cached = new DOMParser().parseFromString(entry.html, "text/html");
+                util.setBaseTag(entry.baseUrl, cached);
+                if (this.hasUsableChapter(cached)) {
+                    return cached;
+                }
+            }
+            if (entry) {
+                await storage.remove(key);
+            }
+        } catch (error) {
+            console.warn("Unable to read TWKAN checkpoint", error);
+        }
+
+        let dom = await super.fetchChapter(url);
+        if (!dom || !this.hasUsableChapter(dom)) {
+            throw new Error("TWKAN chapter is empty or title-only: " + url);
+        }
+        try {
+            let snapshot = document.implementation.createHTMLDocument(dom.title);
+            util.setBaseTag(dom.baseURI, snapshot);
+            let content = this.findContent(dom);
+            let title = this.findChapterTitle(dom);
+            if (title && !content.contains(title)) {
+                snapshot.body.appendChild(snapshot.importNode(title, true));
+            }
+            let copy = snapshot.importNode(content, true);
+            copy.querySelectorAll("script, iframe, object, embed").forEach(node => node.remove());
+            snapshot.body.appendChild(copy);
+            await storage.set({[key]: {html: snapshot.documentElement.outerHTML,
+                baseUrl: dom.baseURI, savedAt: Date.now()}});
+        } catch (error) {
+            console.warn("Unable to save TWKAN checkpoint", error);
+        }
+        return dom;
+    }
+
+    async clearChapterCheckpoints(urls) {
+        try {
+            await TwkanParser.checkpointStorage().remove(urls.map(TwkanParser.checkpointKey));
+        } catch (error) {
+            console.warn("Unable to clear completed TWKAN checkpoints", error);
+        }
+    }
+
+    convertRawDomToContent(webPage) {
+        let content = super.convertRawDomToContent(webPage);
+        if (!this.hasUsableChapter(webPage.rawDom, content)) {
+            throw new Error("TWKAN chapter has no body after cleanup: " + webPage.sourceUrl);
+        }
+        return content;
     }
 
     async getChapterUrls(dom) {
