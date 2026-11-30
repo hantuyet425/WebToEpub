@@ -640,6 +640,9 @@ class Parser {
     async fetchWebPageContent(webPage) {
         ChapterUrlsUI.showDownloadState(webPage.row, ChapterUrlsUI.DOWNLOAD_STATE_SLEEPING);
         await this.rateLimitDelay();
+        if (this.resumableChapterCollection && util.getSleepController().signal.aborted) {
+            return;
+        }
         ChapterUrlsUI.showDownloadState(webPage.row, ChapterUrlsUI.DOWNLOAD_STATE_DOWNLOADING);
         let pageParser = webPage.parser;
         try {
@@ -661,6 +664,13 @@ class Parser {
             }
             return pageParser.fetchImagesUsedInDocument(content, webPage);
         } catch (error) {
+            if (pageParser.resumableChapterCollection) {
+                // Preserve the user's selected chapter range; never package a
+                // placeholder or silently omit a failed TWKAN chapter.
+                webPage.error = error;
+                delete webPage.rawDom;
+                throw error;
+            }
             if (this.userPreferences.skipChaptersThatFailFetch.value) {
                 ErrorLog.log(error);
                 webPage.error = error;
