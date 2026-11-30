@@ -221,9 +221,7 @@ class HttpClient {
         }
         try
         {
-            await HttpClient.setPartitionCookies(url);
-            let response = await fetch(url, wrapOptions.fetchOptions);
-            await HttpClient.unsetPartitionCookies(url);
+            let response = await HttpClient.fetchWithNetworkRetry(url, wrapOptions.fetchOptions);
             let ret = await HttpClient.checkResponseAndGetData(url, wrapOptions, response);
             if (wrapOptions.parser?.isNoContentToError403AndContentNull(ret)) {
                 let CustomNoContentToError403Response = wrapOptions.parser.setNoContentToError403Response(url, wrapOptions, ret);
@@ -238,6 +236,35 @@ class HttpClient {
         catch (error)
         {
             return wrapOptions.errorHandler.onFetchError(url, error);
+        }
+    }
+
+    // Retry only transient fetch rejections for TWKAN GET requests. HTTP status
+    // responses still go through the existing status/captcha handler.
+    static async fetchWithNetworkRetry(url, options) {
+        let host = new URL(url).hostname;
+        let retryable = /^(www\.)?twkan\.com$/.test(host) &&
+            (!options.method || options.method.toUpperCase() === "GET");
+        let delays = retryable ? [3000, 5000, 10000, 20000, 30000] : [];
+        for (let attempt = 0; ; ++attempt) {
+            if (retryable && (util.getSleepController().signal.aborted || options.signal?.aborted)) {
+                throw new Error("TWKAN collection paused; downloaded chapters are kept.");
+            }
+            let fetchError;
+            await HttpClient.setPartitionCookies(url);
+            try {
+                return await fetch(url, options);
+            } catch (error) {
+                fetchError = error;
+            } finally {
+                await HttpClient.unsetPartitionCookies(url);
+            }
+            if (attempt >= delays.length || fetchError.name !== "TypeError" ||
+                util.getSleepController().signal.aborted || options.signal?.aborted) {
+                throw fetchError;
+            }
+            console.warn("TWKAN network failure; retry " + (attempt + 1) + "/" + delays.length, url);
+            await util.sleep(delays[attempt]);
         }
     }
 
