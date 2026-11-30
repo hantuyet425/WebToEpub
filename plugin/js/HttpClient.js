@@ -253,7 +253,11 @@ class HttpClient {
             let fetchError;
             await HttpClient.setPartitionCookies(url);
             try {
-                return await fetch(url, options);
+                let response = await fetch(url, options);
+                if (retryable && response.ok) {
+                    HttpClient.twkanAdaptiveDelay = Math.max(0, HttpClient.twkanAdaptiveDelay - 250);
+                }
+                return response;
             } catch (error) {
                 fetchError = error;
             } finally {
@@ -263,6 +267,8 @@ class HttpClient {
                 util.getSleepController().signal.aborted || options.signal?.aborted) {
                 throw fetchError;
             }
+            HttpClient.twkanAdaptiveDelay = Math.min(10000,
+                Math.max(3000, HttpClient.twkanAdaptiveDelay * 2));
             console.warn("TWKAN network failure; retry " + (attempt + 1) + "/" + delays.length, url);
             await util.sleep(delays[attempt]);
         }
@@ -367,6 +373,7 @@ class HttpClient {
 
 let BlockedHostNames = new Set();
 HttpClient.blockedSites = new Set();
+HttpClient.twkanAdaptiveDelay = 0;
 
 class FetchResponseHandler {
     isHtml() {
