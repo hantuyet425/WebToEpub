@@ -196,7 +196,9 @@ var main = (function() {
                 await library.LibAddToLibrary(epub, fileName, storyUrl,
                     userPreferences.overwriteExistingEpub.value, userPreferences.noDownloadPopup.value, isLibraryAction);
             }
-            if (parser.resumableChapterCollection) {
+            // Snapshot storage is awaited; the legacy library merge may still
+            // have an asynchronous write in progress, so retain its checkpoints.
+            if (parser.resumableChapterCollection && !isLibraryAction) {
                 await parser.clearChapterCheckpoints(completedChapterUrls);
             }
             parser.updateReadingList();
